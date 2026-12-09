@@ -22,7 +22,10 @@ void RangeSlider::setRange(qint64 min, qint64 max) {
 }
 
 void RangeSlider::setStartPos(qint64 pos) {
-    m_startPos = std::clamp(pos, m_min, m_endPos - 100);
+    // Guard against hi < lo UB in std::clamp on very short videos (< 100ms).
+    const qint64 minGap = std::min<qint64>(100, std::max<qint64>(0, m_max - m_min));
+    const qint64 upper = std::max(m_min, m_endPos - minGap);
+    m_startPos = std::clamp(pos, m_min, upper);
     m_selectedHandle = SelectedHandle::Start;
     update();
     emit rangeChanged(m_startPos, m_endPos);
@@ -31,7 +34,9 @@ void RangeSlider::setStartPos(qint64 pos) {
 }
 
 void RangeSlider::setEndPos(qint64 pos) {
-    m_endPos = std::clamp(pos, m_startPos + 100, m_max);
+    const qint64 minGap = std::min<qint64>(100, std::max<qint64>(0, m_max - m_min));
+    const qint64 lower = std::min(m_max, m_startPos + minGap);
+    m_endPos = std::clamp(pos, lower, m_max);
     m_selectedHandle = SelectedHandle::End;
     update();
     emit rangeChanged(m_startPos, m_endPos);

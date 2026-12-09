@@ -8,14 +8,21 @@
 #include <QDragEnterEvent>
 #include <QMimeData>
 #include <QFileInfo>
-#include <QTime>
+#include <QPointer>
 #include <QProgressDialog>
 
 static QString formatMs(qint64 ms) {
     if (ms < 0) ms = 0;
-    QTime t(0, 0, 0);
-    t = t.addMSecs(static_cast<int>(ms));
-    return QString("%1.%2").arg(t.toString("hh:mm:ss")).arg((ms % 1000) / 100);
+    qint64 totalSec = ms / 1000;
+    qint64 hours = totalSec / 3600;
+    qint64 mins = (totalSec % 3600) / 60;
+    qint64 secs = totalSec % 60;
+    qint64 tenths = (ms % 1000) / 100;
+    return QString("%1:%2:%3.%4")
+        .arg(hours, 2, 10, QChar('0'))
+        .arg(mins, 2, 10, QChar('0'))
+        .arg(secs, 2, 10, QChar('0'))
+        .arg(tenths);
 }
 
 MainWindow::MainWindow(QWidget *parent)
@@ -61,6 +68,13 @@ MainWindow::MainWindow(QWidget *parent)
 }
 
 MainWindow::~MainWindow() {
+    if (m_thumbProcess) {
+        m_thumbProcess->disconnect(this);
+        if (m_thumbProcess->state() != QProcess::NotRunning) {
+            m_thumbProcess->kill();
+            m_thumbProcess->waitForFinished(1000);
+        }
+    }
     if (m_player) {
         m_player->stop();
     }
@@ -203,19 +217,22 @@ void MainWindow::verifyOrAcquireFFmpeg() {
         return;
     }
 
-    auto *dlg = new QProgressDialog("Downloading FFmpeg build...", "Cancel", 0, 100, this);
+    QPointer<QProgressDialog> dlg = new QProgressDialog("Downloading FFmpeg build...", "Cancel", 0, 100, this);
     dlg->setWindowModality(Qt::WindowModal);
     dlg->setAutoClose(true);
 
     connect(m_ffmpegManager, &FFmpegManager::downloadProgress, dlg, [dlg](qint64 received, qint64 total) {
-        if (total > 0) dlg->setValue(static_cast<int>((received * 100) / total));
+        if (dlg && total > 0) dlg->setValue(static_cast<int>((received * 100) / total));
     });
 
     connect(dlg, &QProgressDialog::canceled, m_ffmpegManager, &FFmpegManager::cancelDownload);
 
+    // SingleShotConnection + QPointer prevents dangling dlg dereferences on retry.
     connect(m_ffmpegManager, &FFmpegManager::downloadFinished, this, [this, dlg](bool ok, const QString &err) {
-        dlg->close();
-        dlg->deleteLater();
+        if (dlg) {
+            dlg->close();
+            dlg->deleteLater();
+        }
         if (ok) {
             QMessageBox::information(this, "Success", "FFmpeg configured successfully.");
             m_statusLabel->setText("FFmpeg detected: " + m_ffmpegManager->getFFmpegPath());
@@ -223,7 +240,7 @@ void MainWindow::verifyOrAcquireFFmpeg() {
         } else {
             QMessageBox::critical(this, "Setup Failed", "Could not configure FFmpeg:\n" + err);
         }
-    });
+    }, Qt::SingleShotConnection);
 
     m_ffmpegManager->downloadAndSetupFFmpeg();
 }
@@ -342,6 +359,16 @@ void MainWindow::onStartTrimClicked() {
         return;
     }
 
+    if (m_rangeSlider->endPos() <= m_rangeSlider->startPos()) {
+        QMessageBox::warning(this, "Invalid Selection", "Out-point must be after the In-point.");
+        return;
+    }
+
+    if (QFileInfo(outPath).absoluteFilePath().compare(QFileInfo(m_loadedFilePath).absoluteFilePath(), Qt::CaseInsensitive) == 0) {
+        QMessageBox::warning(this, "Invalid Output Path", "Output file cannot be the same as the source video file.");
+        return;
+    }
+
     if (QFileInfo::exists(outPath)) {
         auto ans = QMessageBox::question(
             this, "Overwrite?",
@@ -414,23 +441,25 @@ void MainWindow::onUpdateAvailable(const QString &newVersion, const QString &rel
         return;
     }
 
-    auto *dlg = new QProgressDialog("Connecting...", "Cancel", 0, 100, this);
+    QPointer<QProgressDialog> dlg = new QProgressDialog("Connecting...", "Cancel", 0, 100, this);
     dlg->setWindowTitle("Downloading Update");
     dlg->setWindowModality(Qt::WindowModal);
     dlg->show();
 
     connect(m_updateChecker, &UpdateChecker::downloadProgress, dlg, [dlg](qint64 received, qint64 total) {
-        if (total > 0) {
+        if (dlg && total > 0) {
             dlg->setValue(static_cast<int>((received * 100) / total));
         }
     });
 
     connect(dlg, &QProgressDialog::canceled, m_updateChecker, &UpdateChecker::cancelDownload);
     connect(m_updateChecker, &UpdateChecker::downloadFinished, this, [this, dlg](bool ok, const QString &err) {
-        dlg->close();
-        dlg->deleteLater();
+        if (dlg) {
+            dlg->close();
+            dlg->deleteLater();
+        }
         if (!ok && !err.isEmpty()) QMessageBox::warning(this, "Update Error", err);
-    });
+    }, Qt::SingleShotConnection);
 
     m_updateChecker->downloadAndInstallUpdate(downloadUrl, QString("VideoTrimmerPro_Setup_%1.exe").arg(newVersion));
 }
@@ -464,21 +493,21 @@ void MainWindow::onHandleHoverEnded() {
 void MainWindow::fetchThumbnail(qint64 posMs) {
     if (m_loadedFilePath.isEmpty() || !m_ffmpegManager->checkFFmpegAvailability()) return;
 
-    m_pendingThumbMs = posMs;
-
     if (m_thumbProcess && m_thumbProcess->state() != QProcess::NotRunning) {
-        return; // Don't queue up multiple processes; will process m_pendingThumbMs once finished
+        // Coalesce rapid hover/scrub requests while a single ffmpeg probe is in flight.
+        m_pendingThumbMs = posMs;
+        return;
     }
 
     if (!m_thumbProcess) {
         m_thumbProcess = new QProcess(this);
         connect(m_thumbProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                 this, [this](int exitCode, QProcess::ExitStatus) {
-            if (exitCode == 0 && m_thumbProcess) {
+            if (exitCode == 0 && m_thumbProcess && m_thumbPreview->isVisible()) {
                 QByteArray data = m_thumbProcess->readAllStandardOutput();
                 QPixmap pix;
                 if (pix.loadFromData(data, "JPEG")) {
-                    m_thumbPreview->updatePreview(pix, formatMs(m_pendingThumbMs));
+                    m_thumbPreview->updatePreview(pix, formatMs(m_activeThumbMs));
                 }
             }
             if (m_thumbPreview->isVisible() && m_pendingThumbMs >= 0) {
@@ -488,6 +517,9 @@ void MainWindow::fetchThumbnail(qint64 posMs) {
             }
         });
     }
+
+    m_activeThumbMs = posMs;
+    m_pendingThumbMs = -1;
 
     double sec = static_cast<double>(posMs) / 1000.0;
     QStringList args = {

@@ -27,6 +27,7 @@ private:
     void parseProgress(const QString &line);
 
     QString m_ffmpegPath;
+    QString m_lastErrorOutput;
     QProcess *m_process{nullptr};
     qint64 m_targetDurationMs{0};
     bool m_cancelled{false};

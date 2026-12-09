@@ -56,6 +56,7 @@ private:
 
     ThumbnailPreview *m_thumbPreview{nullptr};
     QProcess *m_thumbProcess{nullptr};
+    qint64 m_activeThumbMs{-1};
     qint64 m_pendingThumbMs{-1};
     QMediaPlayer *m_player{nullptr};
     QAudioOutput *m_audioOutput{nullptr};

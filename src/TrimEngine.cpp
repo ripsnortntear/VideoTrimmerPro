@@ -21,9 +21,18 @@ void TrimEngine::cancel() {
 void TrimEngine::startTrim(const QString &inputFile, const QString &outputFile,
                            qint64 startMs, qint64 endMs, TrimMode mode) {
     m_cancelled = false;
+    m_lastErrorOutput.clear();
     m_targetDurationMs = std::max<qint64>(1, endMs - startMs);
 
-    if (m_process) m_process->deleteLater();
+    if (m_process) {
+        m_process->disconnect(this);
+        if (m_process->state() != QProcess::NotRunning) {
+            m_process->kill();
+            m_process->waitForFinished(3000);
+        }
+        m_process->deleteLater();
+        m_process = nullptr;
+    }
     m_process = new QProcess(this);
 
     // Format timestamps as standard seconds.milliseconds (e.g., "12.350")
@@ -62,8 +71,25 @@ void TrimEngine::startTrim(const QString &inputFile, const QString &outputFile,
     }
 
     connect(m_process, &QProcess::readyReadStandardError, this, [this]() {
-        while (m_process && m_process->canReadLine()) {
-            parseProgress(QString::fromUtf8(m_process->readLine()));
+        if (!m_process) return;
+        QString chunk = QString::fromUtf8(m_process->readAllStandardError());
+        m_lastErrorOutput.append(chunk);
+        if (m_lastErrorOutput.size() > 2000) {
+            m_lastErrorOutput = m_lastErrorOutput.right(2000);
+        }
+
+        // FFmpeg writes carriage-return (\r) delimited progress lines; split on
+        // both \r and \n so progress updates live instead of stalling on canReadLine().
+        static const QRegularExpression lineSep(R"([\r\n]+)");
+        const QStringList lines = chunk.split(lineSep, Qt::SkipEmptyParts);
+        for (const QString &line : lines) {
+            parseProgress(line);
+        }
+    });
+
+    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart && !m_cancelled) {
+            emit trimFinished(false, "Failed to start FFmpeg process. Check FFmpeg installation.");
         }
     });
 
@@ -78,9 +104,10 @@ void TrimEngine::startTrim(const QString &inputFile, const QString &outputFile,
             emit progressUpdated(100);
             emit trimFinished(true, QString());
         } else {
-            QString errOutput;
-            if (m_process) errOutput = QString::fromUtf8(m_process->readAllStandardError());
-            emit trimFinished(false, QString("FFmpeg exited with code %1:\n%2").arg(exitCode).arg(errOutput.right(400)));
+            if (m_process) {
+                m_lastErrorOutput.append(QString::fromUtf8(m_process->readAllStandardError()));
+            }
+            emit trimFinished(false, QString("FFmpeg exited with code %1:\n%2").arg(exitCode).arg(m_lastErrorOutput.right(400)));
         }
     });
 
