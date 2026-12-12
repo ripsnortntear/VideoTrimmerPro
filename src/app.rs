@@ -7,8 +7,40 @@ use crate::updater::{
 };
 
 use eframe::egui;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct AppSettings {
+    dark_mode: bool,
+}
+
+fn settings_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("com", "MediaTools", "Video Trimmer Pro")
+        .map(|dirs| dirs.config_dir().join("settings.json"))
+}
+
+fn load_settings() -> AppSettings {
+    let Some(path) = settings_path() else {
+        return AppSettings::default();
+    };
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_settings(settings: &AppSettings) {
+    if let Some(path) = settings_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(settings) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}
 
 const VALID_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "avi", "mov", "ts", "flv", "webm", "wmv", "m4v",
@@ -62,7 +94,8 @@ pub struct VideoTrimmerApp {
 
 impl VideoTrimmerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        apply_theme(&cc.egui_ctx, false);
+        let settings = load_settings();
+        apply_theme(&cc.egui_ctx, settings.dark_mode);
 
         let ffmpeg_paths = ffmpeg_manager::detect_ffmpeg();
         let (status_text, initial_modal) = match &ffmpeg_paths {
@@ -82,7 +115,7 @@ impl VideoTrimmerApp {
             mode: TrimMode::LosslessStreamCopy,
             progress_percent: 0,
             status_text,
-            dark_mode: false,
+            dark_mode: settings.dark_mode,
             slider: RangeSliderState::default(),
             preview_player: PreviewPlayer::default(),
             ffmpeg_paths,
@@ -514,6 +547,9 @@ impl VideoTrimmerApp {
                     if ui.button(label).clicked() {
                         self.dark_mode = !self.dark_mode;
                         apply_theme(ctx, self.dark_mode);
+                        save_settings(&AppSettings {
+                            dark_mode: self.dark_mode,
+                        });
                         ui.close_menu();
                     }
                 });

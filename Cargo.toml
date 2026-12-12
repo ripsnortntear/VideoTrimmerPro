@@ -1,6 +1,6 @@
 [package]
 name = "video-trimmer-pro"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 description = "A fast, lightweight native Rust desktop utility that trims video files with dual cutting engines: instant lossless stream copying and millisecond-precise re-encoding."
 license = "GPL-3.0-only"
