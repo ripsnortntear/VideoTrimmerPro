@@ -1,51 +1,72 @@
 # Video Trimmer Pro ✂️
 
-A fast, lightweight, and modern desktop utility for Windows built with **C++20** and **Qt 6 (Widgets)** that trims video files with dual cutting engines: instant lossless stream copying and millisecond-precise re-encoding.
+A fast, lightweight, and modern native **Rust** desktop utility (built with `egui`/`eframe`) that trims video files with dual cutting engines: instant lossless stream copying and millisecond-precise re-encoding — with zero external runtime DLLs.
 
 ---
 
 ## Features
 
+- **Native Rust Single Binary:** Rewritten from C++/Qt 6 to pure Rust (`eframe`/`egui`) — dramatically smaller installer (~4.3 MB vs ~45 MB), instant startup, memory-safe, and zero Qt runtime DLLs.
 - **Dual Cut Modes:**
-  - **Lossless Copy:** Instantaneous cuts without re-encoding by stream copying at keyframes. Zero quality loss and near-zero render time.
-  - **Accurate Transcode:** Re-encodes using `libx264` to hit millisecond-accurate cut boundaries down to individual frames.
-- **Visual Dual-Handle Range Slider:** Scrub through your footage while interactively dragging start (green) and end (red) trim points on the timeline.
-- **In-App Shortcuts:** Dedicated buttons to set in-points `[` and out-points `]` directly from the active playback position.
-- **Embedded Playback Preview:** Integrated media player powered by Qt Multimedia to preview selections before exporting.
-- **Automatic FFmpeg Management:** Automatically detects local or system FFmpeg installations, or bootstraps an official 64-bit build on first launch.
-- **Integrated Auto-Updater:** Silently checks GitHub Releases on startup with one-click download, progress tracking, and seamless installation.
-- **Adaptive UI:** Styled with a clean theme optimized for high readability across Windows display modes.
+  - **Lossless Copy:** Instantaneous cuts without re-encoding by stream copying at keyframes (`-c copy -avoid_negative_ts make_zero`). Zero quality loss and near-zero render time.
+  - **Accurate Transcode:** Re-encodes using `libx264` (CRF 18) and `aac` (192k) to hit millisecond-accurate cut boundaries down to individual frames.
+- **Visual Dual-Handle Range Slider & Live Thumbnails:** Scrub through your footage while dragging start (green) and end (red) trim handles with a floating live thumbnail preview tooltip.
+- **Keyboard & In-App Shortcuts:**
+  - `Space` — Play / Pause preview (auto-pauses at Out-Point)
+  - `[` / `]` — Set In-Point / Out-Point at the current playhead position
+  - `←` / `→` — Fine-nudge the selected handle by 33ms (~1 frame), or hold `Shift` for 200ms jumps
+- **Embedded Playback Preview:** Integrated FFmpeg/FFprobe frame preview and playback with resolution & codec metadata display.
+- **Automatic FFmpeg Management:** Detects local, AppData, or system `PATH` FFmpeg binaries, or automatically downloads and extracts an official 64-bit Windows build in-app using pure-Rust ZIP extraction.
+- **Integrated Auto-Updater:** Pure-Rust TLS (`ureq`/`rustls`) GitHub Releases updater with live MB/% progress and seamless Inno Setup upgrades.
+- **Light & Dark Themes:** Clean modern interface with a Light/Dark toggle in the `View` menu.
 
 ---
 
 ## Supported Formats
 
-Supports all common input formats:
-`.mp4`, `.mkv`, `.avi`, `.mov`, `.ts`, `.flv`, `.webm`, `.wmv`, `.m4v`
-
-Outputs standardized, universally compatible `.mp4` video files.
+- **Input:** `.mp4`, `.mkv`, `.avi`, `.mov`, `.ts`, `.flv`, `.webm`, `.wmv`, `.m4v`
+- **Output:** `.mp4` (with `+faststart`)
 
 ---
 
 ## Building from Source
 
-1. Clone the repository:
+### Prerequisites
+- [Rust](https://rustup.rs/) (stable toolchain, 1.80+)
+- FFmpeg & FFprobe (optional at build time; auto-bootstrapped at runtime on Windows)
+
+### Build & Run
+```bash
+git clone https://github.com/ripsnortntear/VideoTrimmerPro.git
+cd VideoTrimmerPro
+cargo run --release
 ```
-   git clone https://github.com/ripsnortntear/VideoTrimmerPro.git
-   cd VideoTrimmerPro
+
+### Run Tests
+```bash
+cargo test
 ```
-2. Open the x64 Native Tools Command Prompt for Visual Studio.
-3. Configure with CMake:
+
+### Creating the Windows Installer
+Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), build the release binary, and compile `installer_trimmer.iss`:
+```powershell
+cargo build --release
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer_trimmer.iss
 ```
-cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="C:\Qt\6.12.0\msvc2022_64"
-```
-4. Build the binary:
-```
-cmake --build build
-```
-5. Deploy Qt runtime dependencies:
-```
-C:\Qt\6.12.0\msvc2022_64\bin\windeployqt.exe --release --multimedia --network build\VideoTrimmer.exe
-```
+The installer will be generated in `Output\VideoTrimmerPro_Setup_v2.0.0.exe`.
+
+---
+
+## Technology Stack
+
+- **Language:** Rust (2021 edition)
+- **GUI Framework:** `eframe` / `egui`
+- **HTTP / TLS:** `ureq` (rustls)
+- **Media Engine:** FFmpeg & FFprobe
+- **Packaging:** Inno Setup 6 & GitHub Actions
+
+---
+
 ## License
-This project is licensed under the GNU General Public License v3.0 (GPLv3). See the LICENSE file for details.
+
+This project is licensed under the GNU General Public License v3.0 (GPLv3). See the [LICENSE](LICENSE) file for details.
